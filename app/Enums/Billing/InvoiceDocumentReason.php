@@ -10,6 +10,7 @@ namespace App\Enums\Billing;
 enum InvoiceDocumentReason: string
 {
     case Approved = 'approved';
+    case BalanceChanged = 'balance_changed';
     case Resent = 'resent';
     case Recorded = 'recorded';
 
@@ -17,6 +18,7 @@ enum InvoiceDocumentReason: string
     {
         return match ($this) {
             self::Approved => 'Issued at approval',
+            self::BalanceChanged => 'Updated before sending',
             self::Resent => 'Re-issued on resend',
             self::Recorded => 'Recorded after the fact',
         };

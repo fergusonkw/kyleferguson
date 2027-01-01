@@ -9,12 +9,14 @@ use App\Enums\Role as RoleEnum;
 use App\Models\AuditLog;
 use App\Models\Billing\Business;
 use App\Models\Billing\Client;
+use App\Models\Billing\FxRate;
 use App\Models\Billing\Invoice;
 use App\Models\Billing\InvoiceLine;
 use App\Models\Billing\Payment;
 use App\Services\Billing\InvoiceApprover;
 use App\Services\Billing\InvoicePdfRenderer;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 /**
@@ -31,6 +33,7 @@ final class CheckpointE9DatesAndDeletionTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        Http::preventStrayRequests();
 
         $this->business = Business::factory()->create([
             'name' => 'Kyle Ferguson',
@@ -100,7 +103,10 @@ final class CheckpointE9DatesAndDeletionTest extends TestCase
 
     public function test_rebuilding_a_draft_picks_up_a_newly_set_payee(): void
     {
-        $invoice = app(\App\Services\Billing\InvoiceBuilder::class)->build($this->client, $this->draft()->period);
+        $draft = $this->draft();
+        FxRate::factory()->pair('USD', $this->client->billing_currency)->forPeriod($draft->period)->withRate(1.35)->create();
+
+        $invoice = app(\App\Services\Billing\InvoiceBuilder::class)->build($this->client, $draft->period);
         $this->assertNull($invoice->business_snapshot['cheque_payable_to']);
 
         $this->business->update(['cheque_payable_to' => 'Kyle Ferguson']);

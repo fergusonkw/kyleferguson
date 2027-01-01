@@ -32,6 +32,7 @@ final class InvoiceResender
     public function __construct(
         private readonly InvoiceLinkRotator $links,
         private readonly InvoicePdfRenderer $pdf,
+        private readonly InvoicePreviousBalances $previousBalances,
         private readonly AuditLogger $audit,
     ) {}
 
@@ -72,6 +73,7 @@ final class InvoiceResender
         // that has since changed. A fresh capture, from the same snapshotted
         // template, keeps its look and gains only what is true now — and the
         // earlier capture stays, as the record of the first send.
+        $this->previousBalances->refresh($invoice);
         $this->pdf->freeze($invoice->refresh(), InvoiceDocumentReason::Resent);
 
         // Carried by this email but saved only with `sent_at` below: the

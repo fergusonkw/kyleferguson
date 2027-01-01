@@ -4,6 +4,7 @@
     $money = fn ($v): string => ($v < 0 ? '−$' : '$').number_format(abs((float) $v), 2);
     $isDraft = $invoice->status->isEditable();
     $paid = $invoice->amountPaid();
+    $previousInvoices = $invoice->previousInvoices();
 @endphp
 
 @section('content')
@@ -254,6 +255,10 @@
                 </div>
             </x-admin-v2.card>
 
+            @if($previousInvoices->isNotEmpty())
+                @include('admin-v2.billing.invoices.partials.previous-invoices')
+            @endif
+
             @include('admin-v2.billing.invoices.partials.client-message')
         </div>
 
@@ -292,6 +297,9 @@
                                     {{ $payment->method->label() }} · {{ $payment->received_at->format('M j, Y') }}
                                     @if($payment->reference) · {{ $payment->reference }} @endif
                                 </div>
+                                @if(filled($payment->notes))
+                                    <div class="text-xs text-default-400 whitespace-pre-line">{{ $payment->notes }}</div>
+                                @endif
                             </div>
                             @can('recordPayment', $invoice)
                                 <button type="button" class="btn btn-sm btn-light void-payment"
@@ -535,7 +543,25 @@
             <form id="paymentForm">
                 @csrf
                 <x-admin-v2.form.input name="amount" type="number" step="0.01" label="Amount" :required="true"
-                                       :value="$invoice->balanceDue()" />
+                                       :value="$previousInvoices->isNotEmpty() ? $invoice->totalDue() : $invoice->balanceDue()" />
+                @if($previousInvoices->isNotEmpty())
+                    <x-admin-v2.form.checkbox name="oldest_first" :checked="true"
+                        label="Apply to the oldest invoice first"
+                        help="Settles the invoices below in order; anything left over stays on this one. Untick to put it all on this invoice."
+                        :data-total-due="$invoice->totalDue()" :data-balance-due="$invoice->balanceDue()" />
+                    <ol class="text-xs text-default-500 -mt-3 mb-5 flex flex-col gap-1">
+                        @foreach($previousInvoices as $previous)
+                            <li class="flex justify-between">
+                                <a href="{{ route('admin.billing.invoices.show', $previous) }}" class="text-primary">{{ $previous->invoice_number }}</a>
+                                <span>{{ $money($previous->balanceDue()) }} owing</span>
+                            </li>
+                        @endforeach
+                        <li class="flex justify-between">
+                            <span>{{ $invoice->invoice_number }} (this invoice)</span>
+                            <span>{{ $money($invoice->balanceDue()) }} owing</span>
+                        </li>
+                    </ol>
+                @endif
                 <x-admin-v2.form.select name="method" label="Method" :required="true" :options="$paymentMethods" />
                 <x-admin-v2.form.input name="received_at" type="date" label="Received" :required="true"
                                        :value="now()->toDateString()" />
@@ -832,6 +858,14 @@ document.addEventListener('DOMContentLoaded', function () {
 
     document.getElementById('addPaymentBtn')?.addEventListener('click', () => {
         HSOverlay.open('#paymentOffcanvas');
+    });
+
+    // The suggested amount follows the choice, unless one has been typed.
+    document.getElementById('oldest_first')?.addEventListener('change', (e) => {
+        const amount = document.querySelector('#paymentForm input[name="amount"]');
+        const { totalDue, balanceDue } = e.target.dataset;
+        const [from, to] = e.target.checked ? [balanceDue, totalDue] : [totalDue, balanceDue];
+        if (amount.value === from) amount.value = to;
     });
 
     document.getElementById('paymentForm')?.addEventListener('submit', async (e) => {

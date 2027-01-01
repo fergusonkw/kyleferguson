@@ -49,6 +49,11 @@
     $amountPaid = $invoice->amountPaid();
     $hasPayments = bccomp($amountPaid, '0.00', 2) === 1;
 
+    // Earlier invoices still owed. Listed for reference: they are not in this
+    // invoice's lines, subtotal or total.
+    $previousInvoices = $invoice->previousInvoices();
+    $hasPrevious = $previousInvoices->isNotEmpty();
+
     // Qty and Rate columns only earn their place when something uses them —
     // two empty columns on a hosting-only invoice are just noise.
     $showRateColumns = $invoice->topLevelLines->contains(fn ($line): bool => $line->isMetered());
@@ -173,6 +178,15 @@
     font-size: 8.8pt; color: var(--body); margin-top: 3px;
     line-height: 1.5; white-space: pre-line; max-width: 46em;
   }
+
+  .previous-invoices { margin-top: 26px; page-break-inside: avoid; }
+  .previous-invoices h3 {
+    font-family: var(--font-mono); font-size: 7.6pt; letter-spacing: 0.14em;
+    text-transform: uppercase; color: var(--mute); font-weight: 400;
+  }
+  .previous-invoices p { font-size: 8.8pt; color: var(--mute); margin-top: 3px; }
+  .previous-invoices table.line-items { margin-top: 8px; }
+  .previous-invoices table.line-items thead tr { background: var(--panel); color: var(--mute); }
 
   .totals-wrap { display: flex; justify-content: flex-end; margin-top: 18px; }
   table.totals { width: 300px; border-collapse: collapse; font-size: 9.6pt; }
@@ -375,6 +389,35 @@
       </tbody>
     </table>
 
+    @if($hasPrevious)
+      <div class="previous-invoices">
+        <h3>Previous Unpaid Invoices</h3>
+        <p>Already billed to you — listed for reference, not charged again.</p>
+        <table class="line-items">
+          <thead>
+            <tr>
+              <th>Invoice</th>
+              <th>Due</th>
+              <th class="right">Billed</th>
+              <th class="right">Paid</th>
+              <th class="right">Owing</th>
+            </tr>
+          </thead>
+          <tbody>
+            @foreach($previousInvoices as $previous)
+              <tr>
+                <td>{{ $previous->invoice_number }} ({{ $previous->period_start->format('M Y') }})</td>
+                <td>{{ $previous->due_on?->format('M j, Y') ?? '—' }}</td>
+                <td class="right">{{ $money($previous->total) }}</td>
+                <td class="right">{{ $money($previous->amountPaid()) }}</td>
+                <td class="right">{{ $money($previous->balanceDue()) }}</td>
+              </tr>
+            @endforeach
+          </tbody>
+        </table>
+      </div>
+    @endif
+
     <div class="totals-wrap">
       <table class="totals">
         <tr class="sub">
@@ -393,10 +436,25 @@
             <td class="v">−{{ $money($amountPaid) }}</td>
           </tr>
         @endif
-        <tr class="grand">
-          <td class="k">{{ $hasPayments ? 'Balance Due' : 'Amount Due' }}</td>
-          <td class="v">{{ $money($hasPayments ? $invoice->balanceDue() : $invoice->total) }} {{ $currency }}</td>
-        </tr>
+        @if($hasPrevious)
+          <tr class="sub">
+            <td class="k">This Invoice</td>
+            <td class="v">{{ $money($invoice->balanceDue()) }}</td>
+          </tr>
+          <tr class="sub">
+            <td class="k">Previous Balance</td>
+            <td class="v">{{ $money($invoice->previousBalance()) }}</td>
+          </tr>
+          <tr class="grand">
+            <td class="k">Total Due</td>
+            <td class="v">{{ $money($invoice->totalDue()) }} {{ $currency }}</td>
+          </tr>
+        @else
+          <tr class="grand">
+            <td class="k">{{ $hasPayments ? 'Balance Due' : 'Amount Due' }}</td>
+            <td class="v">{{ $money($hasPayments ? $invoice->balanceDue() : $invoice->total) }} {{ $currency }}</td>
+          </tr>
+        @endif
       </table>
     </div>
 

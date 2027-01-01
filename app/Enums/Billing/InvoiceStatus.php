@@ -14,6 +14,13 @@ enum InvoiceStatus: string
     case Void = 'void';
 
     /**
+     * Statuses that mean the client has the invoice and has not settled it.
+     *
+     * @var list<self>
+     */
+    public const OWED = [self::Sent, self::PartiallyPaid];
+
+    /**
      * @return array<string, string>
      */
     public static function options(): array

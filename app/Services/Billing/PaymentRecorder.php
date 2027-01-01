@@ -12,6 +12,7 @@ use App\Models\Billing\Payment;
 use App\Models\User;
 use App\Services\AuditLogger;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
@@ -64,6 +65,55 @@ final class PaymentRecorder
             $this->syncStatus($invoice);
 
             return $payment;
+        });
+    }
+
+    /**
+     * Record one transfer against everything the invoice asked for: the
+     * earlier invoices it lists, oldest first, then the invoice itself.
+     *
+     * Each invoice gets a payment of its own, so every balance and status
+     * stays derived from the payments beneath it. Anything left once all of
+     * them are settled stays on this invoice, and carries forward as a credit
+     * like any other overpayment.
+     *
+     * @return Collection<int, Payment> in the order applied
+     */
+    public function recordOldestFirst(
+        Invoice $invoice,
+        string $amount,
+        PaymentMethod $method,
+        ?Carbon $receivedAt = null,
+        ?string $reference = null,
+        ?string $notes = null,
+        ?User $recordedBy = null,
+    ): Collection {
+        $this->assertAcceptsPayments($invoice);
+        $this->assertPositive($amount);
+
+        return DB::transaction(function () use ($invoice, $amount, $method, $receivedAt, $reference, $notes, $recordedBy): Collection {
+            $shares = $this->allocateOldestFirst($invoice, number_format((float) $amount, 2, '.', ''));
+
+            // Each part says what it was part of: the bank shows one transfer,
+            // and reversing it means voiding every part.
+            if (count($shares) > 1) {
+                $notes = trim(sprintf(
+                    "%s\nPart of one $%s payment split across %s.",
+                    $notes,
+                    number_format((float) $amount, 2),
+                    implode(', ', array_map(fn (array $share): string => $share['invoice']->invoice_number, $shares)),
+                ));
+            }
+
+            return collect($shares)->map(fn (array $share): Payment => $this->record(
+                $share['invoice'],
+                $share['amount'],
+                $method,
+                $receivedAt,
+                $reference,
+                $notes,
+                $recordedBy,
+            ));
         });
     }
 
@@ -164,6 +214,33 @@ final class PaymentRecorder
         }
 
         return $invoice->sent_at !== null ? InvoiceStatus::Sent : InvoiceStatus::Approved;
+    }
+
+    /**
+     * @return list<array{invoice: Invoice, amount: string}>
+     */
+    private function allocateOldestFirst(Invoice $invoice, string $amount): array
+    {
+        $shares = [];
+        $left = $amount;
+
+        foreach ($invoice->previousInvoices() as $previous) {
+            if (bccomp($left, '0.00', 2) !== 1) {
+                break;
+            }
+
+            $owed = $previous->amountStillOwed();
+            $share = bccomp($left, $owed, 2) === 1 ? $owed : $left;
+
+            $shares[] = ['invoice' => $previous, 'amount' => $share];
+            $left = bcsub($left, $share, 2);
+        }
+
+        if (bccomp($left, '0.00', 2) === 1) {
+            $shares[] = ['invoice' => $invoice, 'amount' => $left];
+        }
+
+        return $shares;
     }
 
     private function assertAcceptsPayments(Invoice $invoice): void

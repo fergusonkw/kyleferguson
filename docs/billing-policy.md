@@ -124,6 +124,17 @@ Rules:
 - Overpayments are permitted and surface as a credit on the next draft invoice for the same client.
 - Payment edits / voids are written to the audit log.
 
+## Previous balances
+
+An invoice lists the client's earlier invoices that still have money owing, and asks for everything at once. They are a **reference, never a charge**:
+
+- The invoice's lines, subtotal, and total cover its own period only. The earlier balances appear in their own section, and *Total Due = this invoice's balance + previous balance* is worked out for display and never stored.
+- The debt stays on the invoice that first billed it. Receivables, aging, and the small-supplier threshold count each invoice's own total, so nothing is counted twice however many later invoices mention it.
+- Each earlier invoice shows what was billed, what has been paid, and what is owing, so partial payments are accounted for. Only its *own* balance counts, never one it listed in turn.
+- Listed: invoices for an earlier period, to the same client, in the same currency, that the client has been sent and not settled — due yet or not. Drafts, unsent approvals, and voided invoices are not.
+- The list is **fixed at approval**. Current copies show the balances as they stand now and drop an invoice once it is settled; the as-issued document keeps what the client was sent. A payment landing between approval and the first send re-captures the document before it goes out.
+- Payments are recorded against the invoice they settle. One transfer entered on an invoice that lists earlier ones is **applied oldest first** by default and recorded as one payment per invoice, each noting the transfer it was part of; any surplus stays on the invoice it was entered on. The operator can instead put the whole amount on that invoice. Reversing a split transfer means voiding each part.
+
 ## Restatements and adjustments
 
 - DigitalOcean occasionally restates prior periods (late credits, corrections, disputes).

@@ -236,6 +236,8 @@ final class InvoiceController extends Controller
 
             $recipient = $invoice->firstSendRecipient();
 
+            $this->approver->refreshBeforeSending($invoice);
+
             Mail::to($recipient)->send(new ClientInvoiceMail($invoice));
 
             $this->approver->markSent($invoice);

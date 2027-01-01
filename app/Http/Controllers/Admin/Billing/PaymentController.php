@@ -13,6 +13,7 @@ use App\Services\Billing\PaymentRecorder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Throwable;
 
 final class PaymentController extends Controller
@@ -23,16 +24,20 @@ final class PaymentController extends Controller
     {
         $validated = $request->validated();
 
+        $details = [
+            'invoice' => $invoice,
+            'amount' => (string) $validated['amount'],
+            'method' => PaymentMethod::from($validated['method']),
+            'receivedAt' => Carbon::parse($validated['received_at']),
+            'reference' => $validated['reference'] ?? null,
+            'notes' => $validated['notes'] ?? null,
+            'recordedBy' => $request->user(),
+        ];
+
         try {
-            $this->recorder->record(
-                invoice: $invoice,
-                amount: (string) $validated['amount'],
-                method: PaymentMethod::from($validated['method']),
-                receivedAt: Carbon::parse($validated['received_at']),
-                reference: $validated['reference'] ?? null,
-                notes: $validated['notes'] ?? null,
-                recordedBy: $request->user(),
-            );
+            $payments = $request->boolean('oldest_first')
+                ? $this->recorder->recordOldestFirst(...$details)
+                : collect([$this->recorder->record(...$details)]);
         } catch (Throwable $e) {
             return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
         }
@@ -41,7 +46,7 @@ final class PaymentController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => 'Payment recorded. Invoice is now '.$fresh->status->label().'.',
+            'message' => $this->recordedMessage($fresh, $payments),
             'status' => $fresh->status->value,
             'balance' => $fresh->balanceDue(),
         ]);
@@ -71,5 +76,25 @@ final class PaymentController extends Controller
             'success' => true,
             'message' => 'Payment voided. Invoice is now '.$fresh->status->label().'.',
         ]);
+    }
+
+    /**
+     * @param  Collection<int, Payment>  $payments
+     */
+    private function recordedMessage(Invoice $invoice, Collection $payments): string
+    {
+        // Spelled out whenever any of it went to an earlier invoice, since
+        // that money does not show on the page the operator is looking at.
+        if ($payments->every(fn (Payment $payment): bool => $payment->invoice_id === $invoice->id)) {
+            return 'Payment recorded. Invoice is now '.$invoice->status->label().'.';
+        }
+
+        return 'Payment recorded: '.$payments
+            ->map(fn (Payment $payment): string => sprintf(
+                '$%s to %s',
+                number_format((float) $payment->amount, 2),
+                $payment->invoice->invoice_number,
+            ))
+            ->implode(', ').'.';
     }
 }
