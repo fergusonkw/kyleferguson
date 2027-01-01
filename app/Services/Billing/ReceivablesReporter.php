@@ -30,13 +30,6 @@ use Illuminate\Support\Carbon;
 final class ReceivablesReporter
 {
     /**
-     * Statuses that mean the client has the invoice and has not settled it.
-     *
-     * @var list<InvoiceStatus>
-     */
-    private const OWED = [InvoiceStatus::Sent, InvoiceStatus::PartiallyPaid];
-
-    /**
      * The receivables page asks for the outstanding list three times over — for
      * the cards, the ageing buckets and the table. They must agree, and one
      * pass is enough to answer all three.
@@ -82,7 +75,7 @@ final class ReceivablesReporter
     {
         return $this->outstandingCache[$businessId] ??= $this->withBalances(
             $this->baseQuery($businessId)
-                ->whereIn('status', self::OWED)
+                ->whereIn('status', InvoiceStatus::OWED)
                 ->orderByRaw('due_on is null, due_on asc'),
         );
     }

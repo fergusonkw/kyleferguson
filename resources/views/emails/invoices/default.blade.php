@@ -1,5 +1,10 @@
 @php
-    $money = fn ($v): string => '$'.number_format((float) $v, 2);
+    $money = fn ($v): string => ($v < 0 ? '−$' : '$').number_format(abs((float) $v), 2);
+    // Earlier invoices still owed are asked for alongside this one, but shown
+    // apart from it: they are not part of its total.
+    $previousBalance = $invoice->previousBalance();
+    $hasPrevious = bccomp($previousBalance, '0.00', 2) === 1;
+    $amountDue = $hasPrevious ? $invoice->totalDue() : $invoice->total;
     $firstName = trim(explode(' ', trim((string) ($invoice->client_snapshot['contact_name'] ?? '')))[0] ?? '');
     // Built here rather than with @if/@else inline: Blade will not compile a
     // directive that a word character butts against, so `here@else` passed
@@ -43,7 +48,7 @@
       <tr>
         <td style="background:{{ $accent }};padding:10px 36px;">
           <span style="font-family:monospace,monospace;font-size:11px;letter-spacing:0.1em;color:#fff;">
-            {{ $money($invoice->total) }} {{ $invoice->issue_currency }} DUE{{ $invoice->due_on ? ' '.strtoupper($invoice->due_on->format('M j, Y')) : '' }}
+            {{ $money($amountDue) }} {{ $invoice->issue_currency }} DUE{{ $invoice->due_on ? ' '.strtoupper($invoice->due_on->format('M j, Y')) : '' }}
           </span>
         </td>
       </tr>
@@ -66,10 +71,20 @@
                 <td align="right" style="padding-bottom:12px;font-size:14px;color:#e9e9ec;">{{ $invoice->due_on->format('F j, Y') }}</td>
               </tr>
             @endif
+            @if($hasPrevious)
+              <tr>
+                <td style="padding-bottom:12px;font-size:14px;color:#71747e;">This invoice</td>
+                <td align="right" style="padding-bottom:12px;font-size:14px;color:#e9e9ec;">{{ $money($invoice->balanceDue()) }}</td>
+              </tr>
+              <tr>
+                <td style="padding-bottom:12px;font-size:14px;color:#71747e;">Previous unpaid invoices</td>
+                <td align="right" style="padding-bottom:12px;font-size:14px;color:#e9e9ec;">{{ $money($previousBalance) }}</td>
+              </tr>
+            @endif
             <tr>
-              <td style="padding-top:12px;border-top:1px solid #2b2e36;font-size:14px;color:#71747e;">Total</td>
+              <td style="padding-top:12px;border-top:1px solid #2b2e36;font-size:14px;color:#71747e;">{{ $hasPrevious ? 'Total due' : 'Total' }}</td>
               <td align="right" style="padding-top:12px;border-top:1px solid #2b2e36;font-size:15px;color:#e9e9ec;font-weight:600;">
-                {{ $money($invoice->total) }} {{ $invoice->issue_currency }}
+                {{ $money($amountDue) }} {{ $invoice->issue_currency }}
               </td>
             </tr>
           </table>

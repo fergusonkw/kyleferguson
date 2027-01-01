@@ -4,6 +4,7 @@
     $money = fn ($v): string => ($v < 0 ? '−$' : '$').number_format(abs((float) $v), 2);
     $isDraft = $invoice->status->isEditable();
     $paid = $invoice->amountPaid();
+    $previousInvoices = $invoice->previousInvoices();
 @endphp
 
 @section('content')
@@ -253,6 +254,10 @@
                     </table>
                 </div>
             </x-admin-v2.card>
+
+            @if($previousInvoices->isNotEmpty())
+                @include('admin-v2.billing.invoices.partials.previous-invoices')
+            @endif
 
             @include('admin-v2.billing.invoices.partials.client-message')
         </div>
@@ -536,6 +541,15 @@
                 @csrf
                 <x-admin-v2.form.input name="amount" type="number" step="0.01" label="Amount" :required="true"
                                        :value="$invoice->balanceDue()" />
+                @if($previousInvoices->isNotEmpty())
+                    <p class="text-xs text-default-400 -mt-3 mb-5">
+                        For this invoice only. If the client paid the previous balance too, record that part on
+                        @foreach($previousInvoices as $previous)
+                            <a href="{{ route('admin.billing.invoices.show', $previous) }}" class="text-primary">{{ $previous->invoice_number }}</a>
+                            ({{ $money($previous->balanceDue()) }}){{ $loop->last ? '.' : ',' }}
+                        @endforeach
+                    </p>
+                @endif
                 <x-admin-v2.form.select name="method" label="Method" :required="true" :options="$paymentMethods" />
                 <x-admin-v2.form.input name="received_at" type="date" label="Received" :required="true"
                                        :value="now()->toDateString()" />

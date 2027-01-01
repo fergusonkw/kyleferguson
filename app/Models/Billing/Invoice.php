@@ -8,9 +8,11 @@ use App\Enums\Billing\InvoiceStatus;
 use App\Models\EmailMessage;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
@@ -49,12 +51,13 @@ use Illuminate\Support\Str;
  * @property string|null $client_message
  * @property-read Business $business
  * @property-read Client $client
- * @property-read \Illuminate\Database\Eloquent\Collection<int, InvoiceLine> $lines
- * @property-read \Illuminate\Database\Eloquent\Collection<int, InvoiceLine> $topLevelLines
- * @property-read \Illuminate\Database\Eloquent\Collection<int, Payment> $payments
- * @property-read \Illuminate\Database\Eloquent\Collection<int, InvoiceDocument> $documents
+ * @property-read Collection<int, InvoiceLine> $lines
+ * @property-read Collection<int, InvoiceLine> $topLevelLines
+ * @property-read Collection<int, Payment> $payments
+ * @property-read Collection<int, Invoice> $linkedPreviousInvoices
+ * @property-read Collection<int, InvoiceDocument> $documents
  * @property-read InvoiceDocument|null $issuedDocument
- * @property-read \Illuminate\Database\Eloquent\Collection<int, EmailMessage> $emailMessages
+ * @property-read Collection<int, EmailMessage> $emailMessages
  *
  * @method static \Database\Factories\Billing\InvoiceFactory factory($count = null, $state = [])
  *
@@ -141,6 +144,21 @@ final class Invoice extends Model
     public function payments(): HasMany
     {
         return $this->hasMany(Payment::class);
+    }
+
+    /**
+     * The earlier unpaid invoices this one listed when it was issued, settled
+     * since or not. Read {@see self::previousInvoices()} for what to show.
+     *
+     * @return BelongsToMany<Invoice, $this>
+     */
+    public function linkedPreviousInvoices(): BelongsToMany
+    {
+        return $this->belongsToMany(self::class, 'invoice_previous_balances', 'invoice_id', 'previous_invoice_id')
+            ->withPivot('balance')
+            ->withTimestamps()
+            ->withSum('payments', 'amount')
+            ->orderBy('period');
     }
 
     /**
@@ -249,6 +267,75 @@ final class Invoice extends Model
         return $this->isOverpaid()
             ? bcsub($this->amountPaid(), $this->total, 2)
             : '0.00';
+    }
+
+    /**
+     * What is owed on this invoice alone, counting a voided or overpaid one
+     * as nothing.
+     */
+    public function amountStillOwed(): string
+    {
+        $balance = $this->balanceDue();
+
+        return $this->status !== InvoiceStatus::Void && bccomp($balance, '0.00', 2) === 1
+            ? $balance
+            : '0.00';
+    }
+
+    /**
+     * Earlier invoices to the same client that still have money on them,
+     * oldest first.
+     *
+     * Worked out live for a draft, and from the list fixed at approval once
+     * issued. Each is listed with its own balance only — never one it listed
+     * in turn — so a month unpaid for a year is still counted once.
+     *
+     * A past invoice has none: it is entered as the original read.
+     *
+     * @return Collection<int, Invoice>
+     */
+    public function previousInvoices(): Collection
+    {
+        if ($this->is_historical) {
+            return new Collection;
+        }
+
+        $invoices = $this->status === InvoiceStatus::Draft
+            ? self::query()
+                ->where('client_id', $this->client_id)
+                ->where('issue_currency', $this->issue_currency)
+                ->where('period', '<', $this->period)
+                ->whereIn('status', InvoiceStatus::OWED)
+                ->withSum('payments', 'amount')
+                ->orderBy('period')
+                ->get()
+            : $this->linkedPreviousInvoices;
+
+        return $invoices
+            ->filter(fn (Invoice $previous): bool => bccomp($previous->amountStillOwed(), '0.00', 2) === 1)
+            ->values();
+    }
+
+    /**
+     * What is still owed on the earlier invoices listed on this one. For
+     * showing the client only: it is not part of {@see self::$total}.
+     */
+    public function previousBalance(): string
+    {
+        return $this->previousInvoices()->reduce(
+            fn (string $sum, Invoice $previous): string => bcadd($sum, $previous->amountStillOwed(), 2),
+            '0.00',
+        );
+    }
+
+    /**
+     * Everything the client is asked to pay: this invoice's balance and the
+     * earlier ones'. Never sum this across invoices — the same earlier balance
+     * can appear on several.
+     */
+    public function totalDue(): string
+    {
+        return bcadd($this->balanceDue(), $this->previousBalance(), 2);
     }
 
     /**

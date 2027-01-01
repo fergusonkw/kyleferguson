@@ -26,6 +26,7 @@ final class InvoiceApprover
         private readonly AuditLogger $audit,
         private readonly InvoiceSnapshotter $snapshots,
         private readonly InvoiceUsageSnapshotter $usage,
+        private readonly InvoicePreviousBalances $previousBalances,
         private readonly SmallSupplierThreshold $threshold,
         private readonly InvoicePdfRenderer $documents,
     ) {}
@@ -67,6 +68,9 @@ final class InvoiceApprover
             // and what the invoice claims the client used must not move with
             // them once the invoice has been issued.
             $this->usage->capture($invoice);
+
+            // Which earlier invoices this one tells the client they still owe.
+            $this->previousBalances->capture($invoice);
 
             // A due date set by hand on the draft is a deliberate choice —
             // "due on receipt", a date negotiated for this one invoice — so
@@ -151,6 +155,19 @@ final class InvoiceApprover
         $this->threshold->recordSupplyValue($recorded);
 
         return $recorded;
+    }
+
+    /**
+     * Re-capture the document if a payment has landed on an earlier invoice
+     * since approval, so the first send does not ask for money already paid.
+     */
+    public function refreshBeforeSending(Invoice $invoice): void
+    {
+        DB::transaction(function () use ($invoice): void {
+            if ($this->previousBalances->refresh($invoice)) {
+                $this->documents->freeze($invoice, InvoiceDocumentReason::BalanceChanged);
+            }
+        });
     }
 
     /**

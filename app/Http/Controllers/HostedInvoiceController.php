@@ -37,7 +37,7 @@ final class HostedInvoiceController extends Controller
         // The same render that produces the PDF, so the page a client reads
         // and the document they download cannot disagree.
         return response($this->pdf->html($invoice, [
-            'banner' => $this->paymentBanner($invoice),
+            'banner' => $this->banner($invoice),
             'downloadUrl' => route('invoices.hosted.pdf', $token),
         ]))->withHeaders(self::REFERRER_POLICY);
     }
@@ -67,6 +67,34 @@ final class HostedInvoiceController extends Controller
         abort_unless($invoice->status->hasLiveClientLink(), 404);
 
         return $invoice;
+    }
+
+    /**
+     * The payment banner, which speaks for this invoice alone, plus a word on
+     * anything still owed from earlier ones — "Paid in full" over a page that
+     * asks for money would otherwise read as a contradiction.
+     *
+     * @return array{tone: string, message: string}|null
+     */
+    private function banner(Invoice $invoice): ?array
+    {
+        $banner = $this->paymentBanner($invoice);
+
+        // Whatever was paid here beyond this invoice's own total counts
+        // towards the earlier ones.
+        $earlier = $invoice->isOverpaid() ? $invoice->totalDue() : $invoice->previousBalance();
+
+        if ($banner === null || bccomp($earlier, '0.00', 2) !== 1) {
+            return $banner;
+        }
+
+        $banner['message'] .= sprintf(
+            ' $%s %s is still owing from earlier invoices.',
+            number_format((float) $earlier, 2),
+            $invoice->issue_currency,
+        );
+
+        return $banner;
     }
 
     /**
