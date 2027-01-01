@@ -30,6 +30,7 @@ final class StorePaymentRequest extends FormRequest
             'received_at' => ['required', 'date', 'before_or_equal:today'],
             'reference' => ['nullable', 'string', 'max:255'],
             'notes' => ['nullable', 'string', 'max:2000'],
+            'oldest_first' => ['nullable', 'boolean'],
         ];
     }
 

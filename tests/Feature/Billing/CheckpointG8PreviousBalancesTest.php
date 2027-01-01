@@ -23,6 +23,7 @@ use App\Services\Billing\ReceivablesReporter;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Spatie\LaravelPdf\Facades\Pdf;
 use Tests\TestCase;
@@ -337,7 +338,96 @@ final class CheckpointG8PreviousBalancesTest extends TestCase
             ->assertSee('Previous unpaid invoices')
             ->assertSee(route('admin.billing.invoices.show', $july))
             ->assertSee('$500.00 CAD')
-            ->assertSee('For this invoice only.');
+            ->assertSee('Apply to the oldest invoice first');
+    }
+
+    public function test_one_transfer_settles_the_oldest_invoices_first(): void
+    {
+        $june = $this->sent('2026-06', 75);
+        $july = $this->sent('2026-07', 300);
+        $this->pay($july, '120.00');
+        $august = $this->markSent($this->approve($this->draft('2026-08', 200)));
+
+        $this->postPayment($august, '455.00')
+            ->assertOk()
+            ->assertJsonPath('message', "Payment recorded: \$75.00 to {$june->invoice_number}, \$180.00 to {$july->invoice_number}, \$200.00 to {$august->invoice_number}.");
+
+        foreach ([$june, $july, $august] as $invoice) {
+            $this->assertSame(InvoiceStatus::Paid, $invoice->fresh()->status);
+            $this->assertSame('0.00', $invoice->fresh()->balanceDue());
+        }
+
+        $part = $june->payments()->sole();
+        $this->assertSame('ETR-9', $part->reference);
+        $this->assertStringContainsString("Part of one \$455.00 payment split across {$june->invoice_number}, {$july->invoice_number}, {$august->invoice_number}.", $part->notes);
+    }
+
+    public function test_a_short_payment_stops_where_it_runs_out(): void
+    {
+        $june = $this->sent('2026-06', 75);
+        $july = $this->sent('2026-07', 300);
+        $august = $this->markSent($this->approve($this->draft('2026-08', 200)));
+
+        $this->postPayment($august, '100.00')->assertOk();
+
+        $this->assertSame(InvoiceStatus::Paid, $june->fresh()->status);
+        $this->assertSame('275.00', $july->fresh()->balanceDue());
+        $this->assertSame(InvoiceStatus::PartiallyPaid, $july->fresh()->status);
+        $this->assertSame(0, $august->payments()->count());
+        $this->assertSame('475.00', $august->fresh()->totalDue());
+    }
+
+    public function test_a_surplus_stays_on_the_invoice_it_was_entered_on(): void
+    {
+        $july = $this->sent('2026-07', 300);
+        $august = $this->markSent($this->approve($this->draft('2026-08', 200)));
+
+        $this->postPayment($august, '550.00')->assertOk();
+
+        $this->assertSame('0.00', $july->fresh()->balanceDue());
+        $this->assertSame('50.00', $august->fresh()->overpaymentAmount());
+    }
+
+    public function test_the_operator_can_put_it_all_on_one_invoice(): void
+    {
+        $july = $this->sent('2026-07', 300);
+        $august = $this->markSent($this->approve($this->draft('2026-08', 200)));
+
+        $this->postPayment($august, '200.00', oldestFirst: false)
+            ->assertOk()
+            ->assertJsonPath('message', 'Payment recorded. Invoice is now Paid.');
+
+        $this->assertSame('300.00', $july->fresh()->balanceDue());
+    }
+
+    public function test_without_earlier_invoices_a_split_is_an_ordinary_payment(): void
+    {
+        $august = $this->markSent($this->approve($this->draft('2026-08', 200)));
+
+        $this->postPayment($august, '200.00')->assertOk();
+
+        $this->assertNull($august->payments()->sole()->notes);
+    }
+
+    public function test_a_split_against_a_draft_touches_nothing(): void
+    {
+        $july = $this->sent('2026-07', 300);
+
+        $this->postPayment($this->draft('2026-08', 200), '500.00')->assertStatus(422);
+
+        $this->assertSame(0, $july->payments()->count());
+    }
+
+    private function postPayment(Invoice $invoice, string $amount, bool $oldestFirst = true): TestResponse
+    {
+        return $this->actingAs($this->createAdmin())
+            ->postJson(route('admin.billing.invoices.payments.store', $invoice), [
+                'amount' => $amount,
+                'method' => PaymentMethod::ETransfer->value,
+                'received_at' => now()->toDateString(),
+                'reference' => 'ETR-9',
+                ...($oldestFirst ? ['oldest_first' => '1'] : []),
+            ]);
     }
 
     private function sent(
